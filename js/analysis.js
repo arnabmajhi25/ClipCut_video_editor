@@ -62,3 +62,71 @@ function detectBeats(media) {
   for (let i = bestPhase; i < n && beats.length < 240; i += lag) beats.push(+(i / pps).toFixed(2));
   return { bpm: bestBpm, beats };
 }
+
+// ---------- video ----------
+const once = (el, ev) => new Promise((res, rej) => {
+  const ok = () => { el.removeEventListener('error', bad); res(); };
+  const bad = () => { el.removeEventListener(ev, ok); rej(new Error('decode failed')); };
+  el.addEventListener(ev, ok, { once: true });
+  el.addEventListener('error', bad, { once: true });
+});
+
+function frameData(src, w, h) {
+  const c = document.createElement('canvas');
+  c.width = FRAME_W;
+  c.height = Math.max(2, Math.round(FRAME_W * ((h || 9) / (w || 16))));
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.7).split(',')[1];
+}
+
+async function scanVideo(media) {
+  const v = document.createElement('video');
+  v.muted = true;
+  v.preload = 'auto';
+  v.src = media.url;
+  await once(v, 'loadeddata');
+  const dur = media.duration;
+
+  // 1) motion / scene changes on a tiny grayscale thumbnail
+  const step = Math.max(0.5, dur / 240);
+  const small = document.createElement('canvas');
+  small.width = 32;
+  small.height = 18;
+  const sctx = small.getContext('2d', { willReadFrequently: true });
+  let prev = null;
+  const diffs = []; // [time, meanAbsDiff]
+  for (let t = 0; t < dur - 0.05; t += step) {
+    v.currentTime = t;
+    await once(v, 'seeked');
+    sctx.drawImage(v, 0, 0, 32, 18);
+    const px = sctx.getImageData(0, 0, 32, 18).data;
+    const g = new Float32Array(32 * 18);
+    for (let i = 0; i < g.length; i++) g[i] = px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11;
+    if (prev) {
+      let d = 0;
+      for (let i = 0; i < g.length; i++) d += Math.abs(g[i] - prev[i]);
+      diffs.push([t, d / g.length]);
+    }
+    prev = g;
+  }
+  const secs = Math.ceil(dur);
+  const perSec = new Array(secs).fill(0);
+  for (const [t, d] of diffs) { const s = Math.min(secs - 1, Math.floor(t)); perSec[s] = Math.max(perSec[s], d); }
+  const motion = perSec.map((d) => Math.min(9, Math.floor(d / 3))).join('');
+  const mean = diffs.reduce((a, [, d]) => a + d, 0) / Math.max(1, diffs.length);
+  const sd = Math.sqrt(diffs.reduce((a, [, d]) => a + (d - mean) ** 2, 0) / Math.max(1, diffs.length));
+  const sceneCuts = diffs.filter(([, d]) => d > Math.max(25, mean + 3 * sd)).map(([t]) => +t.toFixed(1)).slice(0, 80);
+
+  // 2) evenly spaced frames for Claude's vision
+  const count = Math.max(1, Math.min(10, Math.ceil(dur / 4)));
+  const frames = [];
+  for (let i = 0; i < count; i++) {
+    const t = Math.min(dur - 0.05, ((i + 0.5) * dur) / count);
+    v.currentTime = t;
+    await once(v, 'seeked');
+    frames.push({ t, data: frameData(v, v.videoWidth, v.videoHeight) });
+  }
+  v.removeAttribute('src');
+  v.load();
+  return { motion, sceneCuts, frames };
+}
