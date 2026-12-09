@@ -10,6 +10,7 @@ import { initPanels } from './panels.js';
 import { initMusicPanel, handleSpotifyRedirect, renderMusicPanel } from './spotify.js';
 import { importFiles, restoreMedia } from './media.js';
 import { openExportDialog } from './export.js';
+import { initAIPanel } from './ai.js';
 import { $, h, toast, openModal, closeModal, confirmDialog } from './ui.js';
 import * as db from './db.js';
 
@@ -256,6 +257,7 @@ async function boot() {
   initInspector($('#inspector'));
   initPanels();
   initMusicPanel($('[data-panel="music"]'), { onBeforeRedirect: saveNow });
+  initAIPanel($('[data-panel="ai"]'));
   initTopbar();
   initFileDrop();
   initKeyboard();

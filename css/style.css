@@ -157,6 +157,31 @@ a { color: var(--accent2); }
 .track-result .btns { display: flex; gap: 4px; }
 .track-result .btns button { padding: 4px 7px; }
 
+/* ---------- AI director ---------- */
+.side-tabs .ai-tab span { background: linear-gradient(135deg, #a48bff, #3ddcff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.side-panel.ai-panel.active { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.ai-panel .panel-title { margin-bottom: 0; }
+.ai-model { font-size: 11px; color: var(--muted); }
+.ai-log { flex: 1; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px; user-select: text; }
+.ai-msg { padding: 8px 10px; border-radius: 10px; line-height: 1.45; white-space: pre-wrap; word-wrap: break-word; font-size: 12.5px; max-width: 95%; }
+.ai-msg.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 3px; }
+.ai-msg.assistant { align-self: flex-start; background: var(--bg3); border: 1px solid var(--line); border-bottom-left-radius: 3px; }
+.ai-msg.error { background: rgba(255, 92, 122, .12); border: 1px solid var(--danger); }
+.ai-msg.note { color: var(--muted); font-size: 11.5px; text-align: center; align-self: center; padding: 2px; }
+.ai-actions { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+.ai-actions summary { cursor: pointer; color: var(--ok); }
+.ai-actions ul { margin: 6px 0 2px; padding-left: 4px; list-style: none; max-height: 180px; overflow-y: auto; color: var(--muted); }
+.ai-actions li { padding: 1px 0; }
+.ai-actions li.err { color: var(--danger); }
+.ai-status { font-size: 12px; color: var(--accent2); display: flex; align-items: center; gap: 8px; }
+.ai-status::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--accent2); border-top-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.ai-examples { margin: 0; max-height: 64px; overflow-y: auto; }
+.ai-input { display: flex; flex-direction: column; gap: 6px; }
+.ai-input textarea { resize: none; }
+.note.warn { border-color: var(--danger); }
+.note code, .ai-setup code { color: var(--text); }
+
 /* ---------- viewer ---------- */
 .viewer { display: grid; grid-template-rows: minmax(0, 1fr) 48px; min-width: 0; min-height: 0; background: var(--bg); }
 .stage { position: relative; display: grid; place-items: center; padding: 14px; min-height: 0; overflow: hidden; }
