@@ -1,10 +1,13 @@
 {
   "name": "clipcut",
-  "version": "0.1.0",
-  "description": "Compact in-browser video editor",
+  "version": "1.0.0",
+  "description": "Compact in-browser video editor with an AI Director (Claude): cut, trim, music, captions, transitions, effects, export.",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.12.0"
   }
 }
