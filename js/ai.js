@@ -319,3 +319,185 @@ function describe(name, a) {
     default: return name;
   }
 }
+
+// ---------- chat UI ----------
+function addMsg(kind, content) {
+  const el = h('div', { class: `ai-msg ${kind}` }, content);
+  log.append(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+function actionGroup() {
+  const list = h('ul');
+  const summary = h('summary', {}, 'Working…');
+  const box = h('details', { class: 'ai-actions' }, summary, list);
+  log.append(box);
+  let ok = 0, bad = 0;
+  return {
+    add(text, success, err) {
+      success ? ok++ : bad++;
+      list.append(h('li', { class: success ? '' : 'err', title: err || '' }, `${success ? '✓' : '✗'} ${text}${err ? ` — ${err}` : ''}`));
+      summary.textContent = `✓ ${ok} edit${ok === 1 ? '' : 's'}${bad ? ` · ✗ ${bad} failed` : ''}`;
+      log.scrollTop = log.scrollHeight;
+    },
+  };
+}
+
+function setBusy(on, label = '') {
+  busy = on;
+  sendBtn.classList.toggle('hidden', on);
+  stopBtn.classList.toggle('hidden', !on);
+  input.disabled = on;
+  statusBox.textContent = label;
+  statusBox.classList.toggle('hidden', !label);
+}
+
+async function run(prompt) {
+  if (busy || !prompt.trim()) return;
+  addMsg('user', prompt);
+  input.value = '';
+  setBusy(true, store.media.size ? 'Analyzing your media…' : 'Thinking…');
+  abort = new AbortController();
+  checkpoint(); // the whole AI edit becomes a single undo step
+  let group = null;
+  try {
+    const content = [];
+    if (visionChk.checked) {
+      for (const m of store.media.values()) {
+        if (shownMedia.has(m.id) || m.type === 'audio') continue;
+        content.push(...(await frameBlocks(m)));
+        shownMedia.add(m.id);
+      }
+    }
+    const state = await projectState();
+    content.push({ type: 'text', text: `<project_state>\n${JSON.stringify(state)}\n</project_state>\n\n${prompt}` });
+    convo.push({ role: 'user', content });
+
+    for (let turn = 0; turn < MAX_TURNS; turn++) {
+      if (abort.signal.aborted) break;
+      setBusy(true, turn === 0 ? 'Claude is planning the edit…' : 'Claude is refining…');
+      const res = await post('/api/ai/chat', { messages: convo }, abort.signal);
+      convo.push({ role: 'assistant', content: res.content });
+
+      for (const b of res.content) if (b.type === 'text' && b.text.trim()) addMsg('assistant', b.text.trim());
+      if (res.stop_reason === 'refusal') {
+        addMsg('error', 'Claude declined this request. Try rephrasing it.');
+        break;
+      }
+      const uses = res.content.filter((b) => b.type === 'tool_use');
+      if (!uses.length) {
+        if (res.stop_reason === 'pause_turn') continue;
+        break;
+      }
+      group ||= actionGroup();
+      const results = [];
+      for (const u of uses) {
+        if (res.stop_reason === 'max_tokens') {
+          results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: 'Your output was cut off (max_tokens) so this call was not run. Re-issue it, using fewer calls per turn.' });
+          continue;
+        }
+        setBusy(true, describe(u.name, u.input) + '…');
+        try {
+          const out = await TOOLS[u.name]?.(u.input);
+          if (out === undefined) throw new Error(`Unknown tool ${u.name}`);
+          results.push({ type: 'tool_result', tool_use_id: u.id, content: typeof out === 'string' ? out : JSON.stringify(out) });
+          if (u.name !== 'get_project_state') group.add(describe(u.name, u.input), true);
+        } catch (e) {
+          results.push({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: `Error: ${e.message}` });
+          group.add(describe(u.name, u.input), false, e.message);
+        }
+      }
+      convo.push({ role: 'user', content: results });
+      softChange(); // show progress live on the timeline/preview
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') addMsg('note', 'Stopped.');
+    else {
+      addMsg('error', e.message);
+      if (e.needsKey) renderSetup(true);
+    }
+  } finally {
+    commit();
+    emit('change');
+    if (store.selected && !getClip(store.selected)) select(null);
+    setBusy(false);
+    abort = null;
+    input.focus();
+  }
+}
+
+// ---------- setup / panel ----------
+async function renderSetup(force = false) {
+  const box = panel.querySelector('.ai-setup');
+  box.replaceChildren();
+  let status = { configured: false };
+  try { status = await (await fetch('/api/ai/status')).json(); } catch {
+    box.append(h('div', { class: 'note warn' }, 'The ClipCut server is not running, so AI features are unavailable. Start it with ', h('code', {}, 'npm start'), '.'));
+    return;
+  }
+  if (status.configured && !force) {
+    box.append(h('div', { class: 'ai-model' }, `Model: ${status.model}`));
+    return;
+  }
+  const key = h('input', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off', spellcheck: false });
+  box.append(
+    h('div', { class: 'note', html: `<b>Connect Claude to enable the AI Director.</b><br>
+      Put <code>ANTHROPIC_API_KEY=sk-ant-…</code> in a <code>.env</code> file in the project folder and restart the server,
+      or paste a key here (kept in server memory only, until restart). Get a key at
+      <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>.` }),
+    h('form', {
+      class: 'row', style: { marginTop: '8px' },
+      onsubmit: async (e) => {
+        e.preventDefault();
+        try { await post('/api/ai/key', { key: key.value }); toast('API key saved for this session', 'ok'); renderSetup(); }
+        catch (err) { toast(err.message, 'error'); }
+      },
+    }, h('input', { type: 'text', name: 'username', value: 'anthropic', autocomplete: 'username', hidden: true }), key,
+      h('button', { class: 'btn accent', type: 'submit' }, 'Save'))
+  );
+}
+
+const EXAMPLES = [
+  'Make a 30-second highlight reel of the best moments with upbeat music and smooth transitions',
+  'Turn this into a vertical TikTok: beat-synced cuts, bold captions and energetic music',
+  'Give everything a cinematic look with slow zooms, dip-to-black transitions and a title card',
+  'Cut out the static, boring parts and tighten the edit',
+  'Add an intro title and an outro card that says "Thanks for watching"',
+  'Lower the music under speech and fade it out at the end',
+];
+
+export function initAIPanel(el) {
+  panel = el;
+  log = h('div', { class: 'ai-log' },
+    h('div', { class: 'ai-msg assistant' }, 'Hi! Import your clips, then tell me how you want the video edited — I can cut, trim, reorder, add music, captions, transitions and effects. Every AI edit can be undone with Ctrl+Z.'));
+  input = h('textarea', { rows: 3, placeholder: 'Describe your edit… (Enter to send, Shift+Enter for a new line)' });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); run(input.value); }
+  });
+  sendBtn = h('button', { class: 'btn accent', onclick: () => run(input.value) }, '✨ Edit');
+  stopBtn = h('button', { class: 'btn danger hidden', onclick: () => abort?.abort() }, '■ Stop');
+  visionChk = h('input', { type: 'checkbox', checked: true });
+  statusBox = h('div', { class: 'ai-status hidden' });
+
+  panel.append(
+    h('div', { class: 'panel-title' }, '✨ AI Director',
+      h('button', {
+        class: 'chip', style: { marginLeft: 'auto' }, title: 'Start a new conversation',
+        onclick: () => {
+          if (busy) return;
+          convo = [];
+          shownMedia.clear();
+          log.replaceChildren(h('div', { class: 'ai-msg note' }, 'New conversation started.'));
+        },
+      }, 'New chat')),
+    h('div', { class: 'ai-setup' }),
+    log,
+    statusBox,
+    h('div', { class: 'chips ai-examples' }, EXAMPLES.map((ex) => h('button', { class: 'chip', title: ex, onclick: () => { input.value = ex; input.focus(); } }, ex.length > 34 ? ex.slice(0, 32) + '…' : ex))),
+    h('div', { class: 'ai-input' }, input, h('div', { class: 'row' },
+      h('label', { class: 'muted', style: { display: 'flex', gap: '6px', alignItems: 'center', fontSize: '12px' }, title: 'Sends sampled video frames so Claude can see your footage' }, visionChk, 'Let AI see video frames'),
+      h('div', { class: 'spacer' }), stopBtn, sendBtn))
+  );
+  renderSetup();
+}
